@@ -1,0 +1,18 @@
+apiVersion: kaptain.org/1.22
+kind: basic-quality-and-versioning
+
+spec:
+  global:
+    projectName:
+      stripRepositoryNamePrefix: test
+    tokens:
+      delimiterStyle: shell
+      nameStyle: UPPER_SNAKE
+      valueTrailingNewline: always-strip-one-newline
+  main:
+    hooks:
+      postBuild: .github/bin/run-benchmark.bash
+  platform:
+    githubActions:
+      release:
+        notesFile: kaptain-out/substitution-benchmark-results.md
