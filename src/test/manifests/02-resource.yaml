@@ -1,0 +1,30 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app-${TEST_SUBSTITUTION_T03}-02
+  namespace: ${TEST_SUBSTITUTION_T04}
+  labels:
+    label-00: "${TEST_SUBSTITUTION_T03}"
+    label-01: "${TEST_SUBSTITUTION_T06}"
+    label-02: "${TEST_SUBSTITUTION_T09}"
+    label-03: "${TEST_SUBSTITUTION_T12}"
+    label-04: "${TEST_SUBSTITUTION_T15}"
+spec:
+  replicas: ${TEST_SUBSTITUTION_T08}
+  template:
+    spec:
+      containers:
+        - name: main
+          image: ${TEST_SUBSTITUTION_T05}
+          env:
+            - name: VAR_00
+              value: "${TEST_SUBSTITUTION_T15}"
+            - name: VAR_01
+              value: "${TEST_SUBSTITUTION_T16}"
+            - name: VAR_02
+              value: "${TEST_SUBSTITUTION_T17}"
+            - name: VAR_03
+              value: "${TEST_SUBSTITUTION_T18}"
+            - name: VAR_04
+              value: "${TEST_SUBSTITUTION_T19}"
