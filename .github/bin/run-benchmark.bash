@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025-2026 Kaptain contributors (Fred Cooke)
 #
-# run-benchmark.bash - postBuild hook orchestrator for the substitution
-# performance benchmark.
+# run-benchmark.bash - postVersionsAndNaming hook orchestrator for the
+# substitution performance benchmark.
 #
-# Wired from KaptainPM.yaml `spec.main.hooks.postBuild`. Calls the
-# helpers under .github/bin/ in order:
+# Wired from KaptainPM.yaml `spec.main.hooks.postVersionsAndNaming`.
+# Must run BEFORE the github-release step, so the report file exists by
+# the time release notes are uploaded. Calls the helpers under
+# .github/bin/ in order:
 #
 #   1. collect-env-details.bash      writes ${OUTPUT_SUB_PATH}/test-runs/details
 #   2. run-substitution-iterations.bash runs the timed loop, writes raw timings
@@ -18,7 +20,7 @@
 #   ITERATIONS                               - timed runs            (default: 100)
 #   TOKEN_DELIMITER_STYLE                    - provider to benchmark (default: shell)
 #   BUILD_SCRIPTS_REPO_ROOT                  - set automatically when this script runs
-#                                              from a postBuild hook in CI
+#                                              from a kaptain hook in CI
 #   KAPTAIN_USER_SCRIPTS_BUILD_SCRIPTS_REPO_ROOT
 #                                            - set this when invoking locally via
 #                                              `kaptain build` so the harness can find

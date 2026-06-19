@@ -11,7 +11,7 @@ spec:
       valueTrailingNewline: always-strip-one-newline
   main:
     hooks:
-      postBuild: .github/bin/run-benchmark.bash
+      postVersionsAndNaming: .github/bin/run-benchmark.bash
   platform:
     githubActions:
       release:
