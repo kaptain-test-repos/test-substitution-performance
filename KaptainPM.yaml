@@ -11,6 +11,7 @@ spec:
       valueTrailingNewline: always-strip-one-newline
   main:
     hooks:
+      preBuild: test-hooks/forced-check-start-retry.bash
       postVersionsAndNaming: .github/bin/run-benchmark.bash
   platform:
     githubActions:
