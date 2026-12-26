@@ -1,4 +1,4 @@
-apiVersion: kaptain.org/1.22
+apiVersion: kaptain.org/1.39
 kind: basic-quality-and-versioning
 
 spec:
