@@ -10,8 +10,9 @@ set -euo pipefail
 #    check inside the gap. The start has to fail, wait, find it cannot look,
 #    wait again, and get through once the gap closes.
 #
-# Both run the start and complete code of the buildon check run action as it
-# sits on the runner, unchanged. Does nothing outside GitHub Actions.
+# Both run the buildon check run script as it sits on the runner, unchanged:
+# a start that returns at once and is sent from the background, and an end
+# step that waits for its answer. Does nothing outside GitHub Actions.
 
 if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
   echo "Not on a GitHub runner: forced check start retry skipped"
@@ -21,24 +22,22 @@ fi
 GAP_SECONDS=4
 FORCED_CHECK_NAME="Versions & Naming → Forced Start Retry"
 
-action_file="${GITHUB_ACTION_PATH:-}/../github-check-run/action.yaml"
-if [[ ! -f "${action_file}" ]]; then
-  action_file=$(find /home/runner/work/_actions/kube-kaptain/buildon-github-actions \
-    -path '*/src/actions/github-check-run/action.yaml' | head -1)
+check_run_script="${GITHUB_ACTION_PATH:-}/../../scripts/vendor/github/check-run"
+if [[ ! -x "${check_run_script}" ]]; then
+  check_run_script=$(find /home/runner/work/_actions/kube-kaptain/buildon-github-actions \
+    -path '*/src/scripts/vendor/github/check-run' | head -1)
 fi
-echo "Check run action: ${action_file}"
+echo "Check run script: ${check_run_script}"
 
 work=$(mktemp -d)
-check_run_script="${work}/check-run.bash"
-yq -r '.runs.steps[] | select(.id == "run") | .run' "${action_file}" > "${check_run_script}"
 
 head_sha=$(jq -r '.pull_request.head.sha // empty' "${GITHUB_EVENT_PATH}")
 if [[ -z "${head_sha}" ]]; then
   head_sha="${GITHUB_SHA}"
 fi
 
-# Runs the action's own code. Prints the check run id it reports; what the
-# code says goes to the file named.
+# Runs the check run script. Prints what it put out as check-run-id; what it
+# said goes to the file named.
 run_check() {
   local action="$1"
   local name="$2"
@@ -47,12 +46,32 @@ run_check() {
   local outputs="${work}/outputs"
   local status=0
   : > "${outputs}"
-  ACTION="${action}" CHECK_NAME="${name}" CHECK_RUN_ID="${id}" CHECK_SUMMARY="" \
+  ACTION="${action}" CHECK_NAME="${name}" CHECK_RUN_ID="${id}" \
     CHECK_HEAD_SHA="${head_sha}" GITHUB_OUTPUT="${outputs}" \
-    bash "${check_run_script}" > /dev/null 2> "${said_file}" || status=$?
+    "${check_run_script}" > /dev/null 2> "${said_file}" || status=$?
   sed 's/^/    | /' "${said_file}" >&2
   sed -n 's/^check-run-id=//p' "${outputs}" | tail -1
   return "${status}"
+}
+
+# Up to twenty seconds for a path to appear
+wait_for() {
+  local path="$1"
+  local tries=0
+  while [[ ! -e "${path}" && "${tries}" -lt 200 ]]; do
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+  [[ -e "${path}" ]]
+}
+
+# The name of the one check of this run that is in progress, or nothing
+stage_in_progress() {
+  gh api --method GET "/repos/${GITHUB_REPOSITORY}/commits/${head_sha}/check-runs" \
+    -f "filter=all" -f "per_page=100" > "${work}/check-runs.json"
+  jq -r --arg prefix "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-" '
+    [.check_runs[] | select(.status == "in_progress" and ((.external_id // "") | startswith($prefix)))]
+    | .[].name' "${work}/check-runs.json"
 }
 
 list_by_name() {
@@ -84,11 +103,16 @@ list_by_name() {
 
 echo
 echo "=== 1. A second check under the name of the stage in progress ==="
-gh api --method GET "/repos/${GITHUB_REPOSITORY}/commits/${head_sha}/check-runs" \
-  -f "filter=all" -f "per_page=100" > "${work}/check-runs.json"
-stage_name=$(jq -r --arg prefix "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-" '
-  [.check_runs[] | select(.status == "in_progress" and ((.external_id // "") | startswith($prefix)))]
-  | .[].name' "${work}/check-runs.json")
+# The stage's own start is held back for a moment, so it may not be there yet
+stage_name=""
+tries=0
+while [[ -z "${stage_name}" && "${tries}" -lt 20 ]]; do
+  stage_name=$(stage_in_progress)
+  if [[ -z "${stage_name}" ]]; then
+    sleep 0.5
+  fi
+  tries=$((tries + 1))
+done
 if [[ -z "${stage_name}" || "$(wc -l <<< "${stage_name}")" -ne 1 ]]; then
   echo "FAIL: expected one check of this run in progress, found: '${stage_name}'" >&2
   exit 1
@@ -97,12 +121,16 @@ echo "Stage in progress: ${stage_name}"
 echo "Before:"
 list_by_name "${stage_name}"
 
-second_id=$(run_check start "${stage_name}" "" "${work}/second-start")
-echo "Second check started: ${second_id}"
+second_dir=$(run_check start "${stage_name}" "" "${work}/second-start")
+if ! wait_for "${second_dir}/status"; then
+  echo "FAIL: the second check's start was never answered" >&2
+  exit 1
+fi
+echo "Second check started: $(cat "${second_dir}/id")"
 echo "Two in progress:"
 list_by_name "${stage_name}"
 
-run_check pass "${stage_name}" "${second_id}" "${work}/second-pass" > /dev/null
+run_check pass "${stage_name}" "${second_dir}" "${work}/second-pass" > /dev/null
 echo "Older in progress, newer completed:"
 list_by_name "${stage_name}"
 
@@ -119,18 +147,21 @@ printf '127.0.0.1 api.github.com\n::1 api.github.com\n' | sudo tee -a /etc/hosts
 gap=$!
 
 started=$(date +%s)
-forced_status=0
-forced_id=$(run_check start "${FORCED_CHECK_NAME}" "" "${work}/forced-start") || forced_status=$?
-wait "${gap}"
-echo "Start took $(( $(date +%s) - started ))s, exit ${forced_status}, check run: ${forced_id:-none}"
-
-if [[ -n "${forced_id}" ]]; then
-  run_check pass "${FORCED_CHECK_NAME}" "${forced_id}" "${work}/forced-pass" > /dev/null
+forced_dir=$(run_check start "${FORCED_CHECK_NAME}" "" "${work}/forced-start")
+# Once the start has claimed the check run, the end step can only wait for it
+if ! wait_for "${forced_dir}/claimed"; then
+  echo "FAIL: the held-back start was never sent" >&2
+  exit 1
 fi
+forced_status=0
+forced_id=$(run_check pass "${FORCED_CHECK_NAME}" "${forced_dir}" "${work}/forced-pass") || forced_status=$?
+wait "${gap}"
+echo "Start and completion took $(( $(date +%s) - started ))s, exit ${forced_status}, check run: ${forced_id:-none}"
+
 echo "Checks under the forced name (one expected):"
 list_by_name "${FORCED_CHECK_NAME}"
 
-retries=$(grep -c "retrying in" "${work}/forced-start" || true)
+retries=$(grep -c "retrying in" "${work}/forced-pass" || true)
 forced_count=$(gh api --method GET "/repos/${GITHUB_REPOSITORY}/commits/${head_sha}/check-runs" \
   -f "check_name=${FORCED_CHECK_NAME}" -f "filter=all" --jq '.check_runs | length')
 errors=0
