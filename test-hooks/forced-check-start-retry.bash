@@ -162,8 +162,18 @@ echo "Checks under the forced name (one expected):"
 list_by_name "${FORCED_CHECK_NAME}"
 
 retries=$(grep -c "retrying in" "${work}/forced-pass" || true)
-forced_count=$(gh api --method GET "/repos/${GITHUB_REPOSITORY}/commits/${head_sha}/check-runs" \
-  -f "check_name=${FORCED_CHECK_NAME}" -f "filter=all" --jq '.check_runs | length')
+# GitHub's listing can trail a check run it has just created by some seconds
+forced_count=0
+tries=0
+while [[ "${forced_count}" -eq 0 && "${tries}" -lt 20 ]]; do
+  if [[ "${tries}" -gt 0 ]]; then
+    sleep 1
+  fi
+  forced_count=$(gh api --method GET "/repos/${GITHUB_REPOSITORY}/commits/${head_sha}/check-runs" \
+    -f "check_name=${FORCED_CHECK_NAME}" -f "filter=all" --jq '.check_runs | length')
+  tries=$((tries + 1))
+done
+echo "Listed after ${tries} look(s): ${forced_count}"
 errors=0
 if [[ "${forced_count}" -ne 1 ]]; then
   echo "FAIL: ${forced_count} checks under the forced name, one expected" >&2
